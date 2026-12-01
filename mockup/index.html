@@ -1,0 +1,1278 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>OpenChess</title>
+  <style>
+    :root {
+      --bg: #161512;
+      --panel: #262421;
+      --panel-2: #2f2d29;
+      --border: #3a3732;
+      --text: #bababa;
+      --text-bright: #e6e6e6;
+      --muted: #8a8782;
+      --accent: #629924;
+      --sq-light: #f0d9b5;
+      --sq-dark: #b58863;
+      --sq-last-light: #cdd26a;
+      --sq-last-dark: #aaa23a;
+      --sq-sel: rgba(20, 85, 30, 0.5);
+    }
+
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Noto Sans", sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+    }
+
+    /* Minimal top bar */
+    header {
+      height: 54px;
+      padding: 0 24px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      border-bottom: 1px solid #22201d;
+    }
+    .brand {
+      font-size: 19px;
+      font-weight: 600;
+      color: var(--text-bright);
+      letter-spacing: -0.2px;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+    .opening-picker {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+    select.opening-select {
+      background: var(--panel);
+      color: var(--text-bright);
+      border: 1px solid var(--border);
+      border-radius: 5px;
+      padding: 8px 14px;
+      font-size: 15px;
+      cursor: pointer;
+      outline: none;
+    }
+    select.opening-select:hover { border-color: #555; }
+
+    /* Main stage (Lichess-inspired layout) */
+    main {
+      flex: 1;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 16px 24px;
+      gap: 28px;
+    }
+
+    @media (max-width: 1020px) {
+      main {
+        flex-direction: column;
+        align-items: center;
+        padding: 12px;
+        gap: 18px;
+      }
+    }
+
+    /* Board */
+    .board-container {
+      width: min(86vh, 780px, 95vw);
+      aspect-ratio: 1 / 1;
+      position: relative;
+      border-radius: 3px;
+      overflow: hidden;
+      box-shadow: 0 8px 28px rgba(0,0,0,0.5);
+      user-select: none;
+      flex-shrink: 0;
+    }
+    .board {
+      width: 100%;
+      height: 100%;
+      display: grid;
+      grid-template-columns: repeat(8, 1fr);
+      grid-template-rows: repeat(8, 1fr);
+      touch-action: none;
+    }
+    .enemy-arrows {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      pointer-events: none;
+      z-index: 4;
+    }
+    .sq {
+      position: relative;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+    }
+    .sq.light { background: var(--sq-light); }
+    .sq.dark { background: var(--sq-dark); }
+    .sq.last.light { background: var(--sq-last-light); }
+    .sq.last.dark { background: var(--sq-last-dark); }
+    .sq.selected { background: rgba(20, 85, 30, 0.5) !important; }
+    .sq.wrong-flash { animation: wrongFlash 0.45s ease; }
+
+    @keyframes wrongFlash {
+      0%, 100% { box-shadow: inset 0 0 0 0 rgba(204, 51, 51, 0); }
+      40% { box-shadow: inset 0 0 0 100px rgba(204, 51, 51, 0.45); }
+    }
+
+    .sq.legal::after {
+      content: "";
+      width: 24%;
+      height: 24%;
+      border-radius: 50%;
+      background: rgba(20, 85, 30, 0.35);
+      pointer-events: none;
+    }
+    .sq.legal.has-piece::after {
+      width: 86%;
+      height: 86%;
+      background: transparent;
+      border: 6px solid rgba(20, 85, 30, 0.35);
+      box-sizing: border-box;
+    }
+
+    .coord {
+      position: absolute;
+      font-size: 13px;
+      font-weight: 600;
+      pointer-events: none;
+      line-height: 1;
+    }
+    .coord.rank { top: 4px; right: 5px; }
+    .coord.file { bottom: 4px; left: 5px; }
+    .sq.light .coord { color: #b58863; }
+    .sq.dark .coord { color: #f0d9b5; }
+
+    .piece {
+      width: 88%;
+      height: 88%;
+      pointer-events: none;
+      z-index: 2;
+      transition: transform 0.1s ease;
+    }
+    .piece.dragging-origin { opacity: 0.25; }
+    .drag-ghost {
+      position: fixed;
+      pointer-events: none;
+      z-index: 999;
+      transform: translate(-50%, -50%) scale(1.08);
+      filter: drop-shadow(0 8px 14px rgba(0,0,0,0.5));
+      will-change: left, top;
+    }
+
+    /* Side Panel (Lichess minimal style) */
+    .side-panel {
+      width: 370px;
+      max-width: 95vw;
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
+
+    /* Minimal clock bar (Lichess style) */
+    .clock-bar {
+      background: var(--panel);
+      border-radius: 5px;
+      padding: 12px 18px;
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      box-shadow: 0 2px 10px rgba(0,0,0,0.3);
+    }
+    .clock-main {
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 32px;
+      font-weight: 500;
+      color: var(--text-bright);
+      letter-spacing: 0.5px;
+    }
+    .clock-turn {
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 15px;
+      color: var(--muted);
+    }
+    .clock-turn span { color: var(--text-bright); }
+
+    .panel-box {
+      background: var(--panel);
+      border-radius: 5px;
+      overflow: hidden;
+      box-shadow: 0 2px 10px rgba(0,0,0,0.3);
+    }
+
+    .opening-info {
+      padding: 16px 18px;
+      border-bottom: 1px solid var(--border);
+    }
+    .opening-title {
+      font-size: 19px;
+      font-weight: 600;
+      color: var(--text-bright);
+    }
+    .opening-sub {
+      font-size: 14px;
+      color: var(--muted);
+      margin-top: 4px;
+    }
+
+    /* Move list */
+    .moves-box {
+      height: 220px;
+      overflow-y: auto;
+      padding: 12px 16px;
+      font-size: 15px;
+      background: #211f1c;
+    }
+    .moves-grid {
+      display: grid;
+      grid-template-columns: 32px 1fr 1fr;
+      row-gap: 6px;
+      column-gap: 8px;
+      align-items: center;
+    }
+    .mv-num { color: var(--muted); font-size: 14px; }
+    .mv-cell {
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      padding: 3px 8px;
+      border-radius: 4px;
+    }
+    .mv-cell.latest { background: rgba(98, 153, 36, 0.25); }
+    .mv-san {
+      color: var(--text-bright);
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 15px;
+      font-weight: 500;
+    }
+    .mv-time {
+      color: var(--muted);
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 13px;
+    }
+
+    .moves-empty {
+      color: var(--muted);
+      font-size: 15px;
+      font-style: italic;
+      padding-top: 6px;
+    }
+
+    /* Controls bar */
+    .controls {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      border-top: 1px solid var(--border);
+      background: var(--panel);
+    }
+    .ctrl-btn {
+      background: transparent;
+      border: none;
+      color: var(--text);
+      padding: 13px 12px;
+      font-size: 15px;
+      cursor: pointer;
+      transition: background 0.12s ease, color 0.12s ease;
+    }
+    .ctrl-btn:hover { background: var(--panel-2); color: var(--text-bright); }
+    .ctrl-btn + .ctrl-btn { border-left: 1px solid var(--border); }
+    .ctrl-btn.primary {
+      grid-column: span 2;
+      border-top: 1px solid var(--border);
+      background: #2c2a26;
+      color: var(--text-bright);
+      font-weight: 600;
+    }
+    .ctrl-btn.primary:hover { background: #383530; }
+
+    /* Coach message box (quiet, appears when speaking) */
+    .coach-box {
+      background: var(--panel);
+      border-radius: 5px;
+      padding: 16px 18px;
+      font-size: 16px;
+      line-height: 1.55;
+      color: var(--text-bright);
+      border-left: 4px solid transparent;
+      min-height: 82px;
+      display: flex;
+      flex-direction: column;
+      justify-content: center;
+      transition: border-color 0.2s ease, opacity 0.2s ease;
+    }
+    .coach-box.quiet { opacity: 0.55; font-size: 14px; color: var(--muted); }
+    .coach-box.info { border-left-color: #629924; }
+    .coach-box.redirect { border-left-color: #cc7a29; }
+    .coach-box.warn { border-left-color: #c9a227; }
+
+    .coach-text strong { color: #fff; }
+  </style>
+</head>
+<body>
+
+<header>
+  <div class="brand">OpenChess</div>
+  <div class="opening-picker">
+    <select id="openingSelect" class="opening-select" aria-label="Escolher abertura">
+      <option value="italiana">Abertura Italiana (Brancas)</option>
+      <option value="gambito_dama">Gambito da Dama (Brancas)</option>
+      <option value="siciliana">Defesa Siciliana (Negras)</option>
+    </select>
+  </div>
+</header>
+
+<main>
+  <div class="board-container">
+    <div class="board" id="board"></div>
+    <svg class="enemy-arrows" id="enemyArrows" viewBox="0 0 800 800"></svg>
+  </div>
+
+  <aside class="side-panel">
+    <div class="clock-bar">
+      <div class="clock-main" id="clockTotal">00:00</div>
+      <div class="clock-turn">lance <span id="clockMove">0.0s</span></div>
+    </div>
+
+    <div class="panel-box">
+      <div class="opening-info">
+        <div class="opening-title" id="openingTitle">Abertura Italiana</div>
+        <div class="opening-sub" id="openingSub">Sua vez — jogue de Brancas</div>
+      </div>
+
+      <div class="moves-box" id="movesBox">
+        <div class="moves-empty">Faça o primeiro lance no tabuleiro.</div>
+      </div>
+
+      <div class="controls">
+        <button class="ctrl-btn" onclick="undoTurn()">↩ Voltar</button>
+        <button class="ctrl-btn" onclick="resetGame()">↺ Reiniciar</button>
+        <button class="ctrl-btn primary" onclick="nextSession()">Jogar próxima partida</button>
+      </div>
+    </div>
+
+    <div class="coach-box quiet" id="coachBox">
+      <div class="coach-text" id="coachText"></div>
+    </div>
+  </aside>
+</main>
+
+<script>
+/* ============================================================================
+   SVG CHESS PIECES (Clean Lichess-style silhouettes)
+   ============================================================================ */
+function pieceSVG(code) {
+  const isWhite = code === code.toUpperCase();
+  const fill = isWhite ? '#ffffff' : '#1b1a18';
+  const stroke = isWhite ? '#1b1a18' : '#1b1a18';
+  const detail = isWhite ? '#1b1a18' : '#d6d3ce';
+  const type = code.toLowerCase();
+
+  const paths = {
+    p: `<path d="M22.5 9c-2.21 0-4 1.79-4 4 0 .89.29 1.71.78 2.38C17.33 16.5 16 18.59 16 21c0 2.03.94 3.84 2.41 5.03-3 1.06-7.41 5.55-7.41 13.47h23c0-7.92-4.41-12.41-7.41-13.47 1.47-1.19 2.41-3 2.41-5.03 0-2.41-1.33-4.5-3.28-5.62.49-.67.78-1.49.78-2.38 0-2.21-1.79-4-4-4z" fill="${fill}" stroke="${stroke}" stroke-width="1.5" stroke-linecap="round"/>`,
+    r: `<g fill="${fill}" stroke="${stroke}" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M9 39h27v-3H9v3zM12 36v-4h21v4H12zM11 14V9h4v2h5V9h5v2h5V9h4v5"/>
+          <path d="M34 14l-3 3H14l-3-3"/><path d="M31 17v12.5H14V17"/><path d="M31 29.5l1.5 2.5h-20l1.5-2.5"/>
+          <path d="M11 14h23" fill="none" stroke="${detail}" stroke-width="1"/>
+        </g>`,
+    n: `<g fill="${fill}" stroke="${stroke}" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M22 10c10.5 1 16.5 8 16 29H15c0-9 10-6.5 8-21"/>
+          <path d="M24 18c.38 2.91-5.55 7.37-8 9-3 2-2.82 4.34-5 4-1.042-.94 1.41-3.04 0-3-1 0 .19 1.23-1 2-1 0-4.003 1-4-4 0-2 6-12 6-12s1.89-1.9 2-3.5c-.73-.994-.5-2-.5-3 1-1 3 2.5 3 2.5h2s.78-1.992 2.5-3c1 0 1 3 1 3"/>
+          <circle cx="15" cy="15.5" r="1" fill="${detail}" stroke="none"/>
+        </g>`,
+    b: `<g fill="${fill}" stroke="${stroke}" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M9 36c3.39-.97 10.11.43 13.5-2 3.39 2.43 10.11 1.03 13.5 2 0 0 1.65.54 3 2-.68.97-1.65.99-3 .5-3.39-.97-10.11.46-13.5-1-3.39 1.46-10.11.03-13.5 1-1.354.49-2.323.47-3-.5 1.354-1.94 3-2 3-2z"/>
+          <path d="M15 32c2.5 2.5 12.5 2.5 15 0 .5-1.5 0-2 0-2 0-2.5-2.5-4-2.5-4 5.5-1.5 6-11.5-5-15.5-11 4-10.5 14-5 15.5 0 0-2.5 1.5-2.5 4 0 0-.5.5 0 2z"/>
+          <circle cx="22.5" cy="8" r="2.5"/>
+          <path d="M17.5 26h10M15 30h15m-7.5-14.5v5M20 18h5" fill="none" stroke="${detail}" stroke-width="1.2"/>
+        </g>`,
+    q: `<g fill="${fill}" stroke="${stroke}" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+          <circle cx="6" cy="12" r="2.5"/><circle cx="14" cy="9" r="2.5"/><circle cx="22.5" cy="8" r="2.5"/><circle cx="31" cy="9" r="2.5"/><circle cx="39" cy="12" r="2.5"/>
+          <path d="M9 26c8.5-1.5 21-1.5 27 0l2.5-12.5L31 25l-.3-14.1-5.2 13.6-3-14.5-3 14.5-5.2-13.6L14 25 6.5 13.5 9 26z"/>
+          <path d="M9 26c0 2 1.5 2 2.5 4 1 1.5 1 1 .5 3.5-1.5 1-1.5 2.5-1.5 2.5-1.5 1.5.5 2.5.5 2.5 6.5 1 16.5 1 23 0 0 0 1.5-1 0-2.5 0 0 .5-1.5-1-2.5-.5-2.5-.5-2 .5-3.5 1-2 2.5-2 2.5-4-8.5-1.5-18.5-1.5-27 0z"/>
+          <path d="M11.5 30c3.5-1 18.5-1 22 0M12 33.5c6-1 15-1 21 0" fill="none" stroke="${detail}" stroke-width="1"/>
+        </g>`,
+    k: `<g fill="${fill}" stroke="${stroke}" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M22.5 11.63V6M20 8h5" fill="none"/>
+          <path d="M22.5 25s4.5-7.5 3-10.5c0 0-1-2.5-3-2.5s-3 2.5-3 2.5c-1.5 3 3 10.5 3 10.5"/>
+          <path d="M11.5 37c5.5 3.5 15.5 3.5 21 0v-7s9-4.5 6-10.5c-4-6.5-13.5-3.5-16 4V27v-3.5c-3.5-7.5-13-10.5-16-4-3 6 5 10 5 10V37z"/>
+          <path d="M11.5 30c5.5-3 15.5-3 21 0m-21 3.5c5.5-3 15.5-3 21 0" fill="none" stroke="${detail}" stroke-width="1"/>
+        </g>`
+  };
+  return `<svg class="piece" viewBox="0 0 45 45">${paths[type]}</svg>`;
+}
+
+/* ============================================================================
+   MINIMAL COMPLETE CHESS ENGINE (Legal moves, castling, check detection, SAN)
+   ============================================================================ */
+const FILES = ['a','b','c','d','e','f','g','h'];
+const PIECE_VAL = { p:1, n:3, b:3, r:5, q:9, k:100 };
+
+function createGame() {
+  const b = Array.from({length: 8}, () => Array(8).fill(null));
+  const back = ['r','n','b','q','k','b','n','r'];
+  for (let c = 0; c < 8; c++) {
+    b[0][c] = back[c];
+    b[1][c] = 'p';
+    b[6][c] = 'P';
+    b[7][c] = back[c].toUpperCase();
+  }
+  return {
+    board: b,
+    turn: 'w',
+    castling: { K: true, Q: true, k: true, q: true },
+    history: []
+  };
+}
+
+function cloneState(s) {
+  return {
+    board: s.board.map(r => r.slice()),
+    turn: s.turn,
+    castling: { ...s.castling },
+    history: s.history.slice()
+  };
+}
+
+function isWhitePiece(p) { return p && p === p.toUpperCase(); }
+function pieceColor(p) { return !p ? null : (isWhitePiece(p) ? 'w' : 'b'); }
+function sqName(r, c) { return FILES[c] + (8 - r); }
+function parseSq(sq) { return [8 - parseInt(sq[1], 10), FILES.indexOf(sq[0])]; }
+function inBounds(r, c) { return r >= 0 && r < 8 && c >= 0 && c < 8; }
+
+function isSquareAttacked(board, tr, tc, byColor) {
+  const pawnDir = byColor === 'w' ? 1 : -1;
+  const pawnChar = byColor === 'w' ? 'P' : 'p';
+  for (const dc of [-1, 1]) {
+    const pr = tr + pawnDir, pc = tc + dc;
+    if (inBounds(pr, pc) && board[pr][pc] === pawnChar) return true;
+  }
+  const kn = byColor === 'w' ? 'N' : 'n';
+  for (const [dr, dc] of [[-2,-1],[-2,1],[-1,-2],[-1,2],[1,-2],[1,2],[2,-1],[2,1]]) {
+    const r = tr + dr, c = tc + dc;
+    if (inBounds(r, c) && board[r][c] === kn) return true;
+  }
+  const kg = byColor === 'w' ? 'K' : 'k';
+  for (let dr = -1; dr <= 1; dr++) {
+    for (let dc = -1; dc <= 1; dc++) {
+      if (!dr && !dc) continue;
+      const r = tr + dr, c = tc + dc;
+      if (inBounds(r, c) && board[r][c] === kg) return true;
+    }
+  }
+  const sliders = [
+    { dirs: [[-1,0],[1,0],[0,-1],[0,1]], chars: byColor === 'w' ? ['R','Q'] : ['r','q'] },
+    { dirs: [[-1,-1],[-1,1],[1,-1],[1,1]], chars: byColor === 'w' ? ['B','Q'] : ['b','q'] }
+  ];
+  for (const { dirs, chars } of sliders) {
+    for (const [dr, dc] of dirs) {
+      let r = tr + dr, c = tc + dc;
+      while (inBounds(r, c)) {
+        const p = board[r][c];
+        if (p) {
+          if (chars.includes(p)) return true;
+          break;
+        }
+        r += dr; c += dc;
+      }
+    }
+  }
+  return false;
+}
+
+function findKing(board, color) {
+  const k = color === 'w' ? 'K' : 'k';
+  for (let r = 0; r < 8; r++)
+    for (let c = 0; c < 8; c++)
+      if (board[r][c] === k) return [r, c];
+  return null;
+}
+
+function inCheck(board, color) {
+  const kp = findKing(board, color);
+  if (!kp) return false;
+  return isSquareAttacked(board, kp[0], kp[1], color === 'w' ? 'b' : 'w');
+}
+
+function generateLegalMoves(state) {
+  const moves = [];
+  const { board, turn, castling } = state;
+  const enemy = turn === 'w' ? 'b' : 'w';
+
+  for (let r = 0; r < 8; r++) {
+    for (let c = 0; c < 8; c++) {
+      const p = board[r][c];
+      if (!p || pieceColor(p) !== turn) continue;
+      const type = p.toLowerCase();
+
+      const tryAdd = (tr, tc, extra = {}) => {
+        const nb = board.map(row => row.slice());
+        nb[tr][tc] = extra.promo ? (turn === 'w' ? 'Q' : 'q') : p;
+        nb[r][c] = null;
+        if (extra.castle === 'K') { nb[r][5] = nb[r][7]; nb[r][7] = null; }
+        if (extra.castle === 'Q') { nb[r][3] = nb[r][0]; nb[r][0] = null; }
+        if (!inCheck(nb, turn)) {
+          moves.push({ fr: r, fc: c, tr, tc, piece: p, capture: !!board[tr][tc], ...extra });
+        }
+      };
+
+      if (type === 'p') {
+        const dir = turn === 'w' ? -1 : 1;
+        const startRow = turn === 'w' ? 6 : 1;
+        const promoRow = turn === 'w' ? 0 : 7;
+        if (inBounds(r + dir, c) && !board[r + dir][c]) {
+          tryAdd(r + dir, c, { promo: r + dir === promoRow });
+          if (r === startRow && !board[r + 2*dir][c]) tryAdd(r + 2*dir, c);
+        }
+        for (const dc of [-1, 1]) {
+          const nr = r + dir, nc = c + dc;
+          if (inBounds(nr, nc) && board[nr][nc] && pieceColor(board[nr][nc]) === enemy) {
+            tryAdd(nr, nc, { promo: nr === promoRow });
+          }
+        }
+      } else if (type === 'n') {
+        for (const [dr, dc] of [[-2,-1],[-2,1],[-1,-2],[-1,2],[1,-2],[1,2],[2,-1],[2,1]]) {
+          const nr = r + dr, nc = c + dc;
+          if (inBounds(nr, nc) && pieceColor(board[nr][nc]) !== turn) tryAdd(nr, nc);
+        }
+      } else if (type === 'k') {
+        for (let dr = -1; dr <= 1; dr++) {
+          for (let dc = -1; dc <= 1; dc++) {
+            if (!dr && !dc) continue;
+            const nr = r + dr, nc = c + dc;
+            if (inBounds(nr, nc) && pieceColor(board[nr][nc]) !== turn) tryAdd(nr, nc);
+          }
+        }
+        // Castling
+        const row = turn === 'w' ? 7 : 0;
+        if (r === row && c === 4 && !inCheck(board, turn)) {
+          if ((turn === 'w' ? castling.K : castling.k) && !board[row][5] && !board[row][6] &&
+              !isSquareAttacked(board, row, 5, enemy) && !isSquareAttacked(board, row, 6, enemy)) {
+            tryAdd(row, 6, { castle: 'K' });
+          }
+          if ((turn === 'w' ? castling.Q : castling.q) && !board[row][3] && !board[row][2] && !board[row][1] &&
+              !isSquareAttacked(board, row, 3, enemy) && !isSquareAttacked(board, row, 2, enemy)) {
+            tryAdd(row, 2, { castle: 'Q' });
+          }
+        }
+      } else {
+        const dirs = type === 'r' ? [[-1,0],[1,0],[0,-1],[0,1]]
+                   : type === 'b' ? [[-1,-1],[-1,1],[1,-1],[1,1]]
+                   : [[-1,0],[1,0],[0,-1],[0,1],[-1,-1],[-1,1],[1,-1],[1,1]];
+        for (const [dr, dc] of dirs) {
+          let nr = r + dr, nc = c + dc;
+          while (inBounds(nr, nc)) {
+            if (!board[nr][nc]) { tryAdd(nr, nc); }
+            else {
+              if (pieceColor(board[nr][nc]) === enemy) tryAdd(nr, nc);
+              break;
+            }
+            nr += dr; nc += dc;
+          }
+        }
+      }
+    }
+  }
+  return moves;
+}
+
+function toSAN(move) {
+  if (move.castle === 'K') return 'O-O';
+  if (move.castle === 'Q') return 'O-O-O';
+  const ptNames = { n: 'C', b: 'B', r: 'T', q: 'D', k: 'R', p: '' };
+  const t = move.piece.toLowerCase();
+  const dest = sqName(move.tr, move.tc);
+  if (t === 'p') return (move.capture ? FILES[move.fc] + 'x' : '') + dest + (move.promo ? '=D' : '');
+  return ptNames[t] + (move.capture ? 'x' : '') + dest;
+}
+
+function toUCI(move) {
+  return sqName(move.fr, move.fc) + sqName(move.tr, move.tc);
+}
+
+function applyMove(state, move, elapsedSec = null) {
+  const next = cloneState(state);
+  const p = next.board[move.fr][move.fc];
+  next.board[move.tr][move.tc] = move.promo ? (state.turn === 'w' ? 'Q' : 'q') : p;
+  next.board[move.fr][move.fc] = null;
+  if (move.castle === 'K') { next.board[move.fr][5] = next.board[move.fr][7]; next.board[move.fr][7] = null; }
+  if (move.castle === 'Q') { next.board[move.fr][3] = next.board[move.fr][0]; next.board[move.fr][0] = null; }
+  if (p === 'K') { next.castling.K = false; next.castling.Q = false; }
+  if (p === 'k') { next.castling.k = false; next.castling.q = false; }
+  if (move.fr === 7 && move.fc === 7) next.castling.K = false;
+  if (move.fr === 7 && move.fc === 0) next.castling.Q = false;
+  if (move.fr === 0 && move.fc === 7) next.castling.k = false;
+  if (move.fr === 0 && move.fc === 0) next.castling.q = false;
+  next.turn = state.turn === 'w' ? 'b' : 'w';
+  next.history.push({
+    uci: toUCI(move),
+    san: toSAN(move),
+    fr: move.fr, fc: move.fc, tr: move.tr, tc: move.tc,
+    timeSec: elapsedSec
+  });
+  return next;
+}
+
+/* ============================================================================
+   OPENINGS & HIDDEN ADAPTIVE COACH + SILENT ANKI SCHEDULER
+   ============================================================================ */
+const OPENINGS = {
+  italiana: {
+    name: 'Abertura Italiana',
+    side: 'w',
+    // Required setup moves (prefix) before branching into free continuations
+    setup: [
+      {
+        ply: 0,
+        expected: ['e2e4'],
+        wrongMap: {
+          d2d4: 'Essa é a abertura de Peão da Dama (como o Gambito da Dama). Agora estamos treinando a Abertura Italiana — comece controlando o centro com o peão do rei.',
+          c2c4: 'Essa é a Abertura Inglesa, não a Italiana. Vamos começar pelo peão do rei.',
+          g1f3: 'Essa é a Abertura Réti. Para a Italiana, precisamos começar abrindo o centro com o peão do rei.'
+        },
+        fallbackWrong: 'Esse lance foge da Abertura Italiana. Tente abrir o centro com o peão do rei.'
+      },
+      {
+        ply: 2,
+        expected: ['g1f3'],
+        wrongMap: {
+          f1c4: 'Essa é a Abertura do Bispo. Na Italiana costumamos desenvolver o cavalo primeiro para já pressionar e5.',
+          b1c3: 'Essa é a Abertura de Viena. Na Italiana o foco agora é atacar o peão de e5 com o cavalo.',
+          f2f4: 'Esse é o Gambito do Rei! Bem agressivo, mas hoje estamos focando na Abertura Italiana.',
+          d2d4: 'Esse é o Gambito do Centro. Na Italiana desenvolvemos o cavalo primeiro.'
+        },
+        fallbackWrong: 'Esse lance sai da Italiana. Desenvolva uma peça atacando o peão central de e5.'
+      },
+      {
+        ply: 4,
+        expected: ['f1c4'],
+        wrongMap: {
+          f1b5: 'Essa é a Ruy Lopez (Espanhola) — excelente abertura, mas não é a Italiana que estamos aprendendo agora.',
+          d2d4: 'Essa é a Abertura Escocesa. Para entrar na Italiana, traga o bispo mirando o ponto f7.',
+          b1c3: 'Essa leva à Abertura dos Quatro Cavalos. Na Italiana o bispo sai agora para c4.'
+        },
+        fallbackWrong: 'Quase lá — agora falta colocar o bispo na diagonal clássica da Italiana mirando f7.'
+      }
+    ],
+    // Bot continuations selected automatically by hidden SRS queue
+    botLines: [
+      { id: 'giuoco_piano', label: 'Giuoco Piano', botReplies: { 1: 'e7e5', 3: 'b8c6', 5: 'f8c5' },
+        validContinuations: {
+          c2c3: 'Boa! Com c3 você entrou no Giuoco Piano preparando d4. Pode seguir jogando livremente.',
+          d2d3: 'Sólido! Você caiu naturalmente no Giuoco Pianissimo — jogo calmo e posicional. Vamos seguir.',
+          e1g1: 'Roque rápido para colocar o rei em segurança. Continuação bem natural, seguimos!',
+          b1c3: 'Desenvolvimento clássico de peças. O jogo segue livre a partir daqui.'
+        }
+      },
+      { id: 'dois_cavalos', label: 'Defesa dos Dois Cavalos', botReplies: { 1: 'e7e5', 3: 'b8c6', 5: 'g8f6' },
+        validContinuations: {
+          d2d3: 'Ótima escolha contra os Dois Cavalos! Protege e4 sem complicar cedo demais. Segue o jogo.',
+          f3g5: 'Você entrou no ataque direto a f7! Linha bem afiada — vamos ver como você conduz.',
+          b1c3: 'Tranquilo, transpondo para os Quatro Cavalos Italianos. Seguimos jogando!',
+          e1g1: 'Roque seguro deixando o centro aberto. Pode seguir.'
+        }
+      },
+      { id: 'hungara', label: 'Defesa Húngara', botReplies: { 1: 'e7e5', 3: 'b8c6', 5: 'f8e7' },
+        validContinuations: {
+          d2d4: 'Excelente leitura! Como o adversário jogou passivo com Be7, você tomou o centro inteiro.',
+          c2c3: 'Bom plano, preparando dominar o centro com d4 no próximo lance.',
+          e1g1: 'Roque natural mantendo a posição saudável. Seguimos!'
+        }
+      }
+    ]
+  },
+
+  gambito_dama: {
+    name: 'Gambito da Dama',
+    side: 'w',
+    setup: [
+      {
+        ply: 0,
+        expected: ['d2d4'],
+        wrongMap: {
+          e2e4: 'Essa abre jogos de Peão do Rei (Italiana, Espanhola). Para o Gambito da Dama, começamos com o peão da dama.'
+        },
+        fallbackWrong: 'Para o Gambito da Dama, comece avançando o peão da dama para o centro.'
+      },
+      {
+        ply: 2,
+        expected: ['c2c4'],
+        wrongMap: {
+          c1f4: 'Esse é o Sistema Londres! Muito sólido, mas agora estamos treinando o Gambito da Dama.',
+          g1f3: 'Cavalo em f3 funciona, mas no Gambito da Dama oferecemos logo o peão de c4 para pressionar d5.'
+        },
+        fallbackWrong: 'Aqui a ideia do Gambito da Dama é desafiar imediatamente o centro com o peão da coluna c.'
+      }
+    ],
+    botLines: [
+      { id: 'recusado', label: 'Recusado', botReplies: { 1: 'd7d5', 3: 'e7e6' },
+        validContinuations: {
+          b1c3: 'Clássico! Aumenta a pressão sobre d5. Agora o jogo é seu.',
+          g1f3: 'Desenvolvimento sólido mantendo a tensão central. Seguimos!'
+        }
+      },
+      { id: 'eslava', label: 'Defesa Eslava', botReplies: { 1: 'd7d5', 3: 'c7c6' },
+        validContinuations: {
+          g1f3: 'Natural contra a Eslava, evitando truques e desenvolvendo. Pode seguir jogando.',
+          b1c3: 'Boa pressão central. Vamos continuar a partida.'
+        }
+      }
+    ]
+  },
+
+  siciliana: {
+    name: 'Defesa Siciliana',
+    side: 'b',
+    setup: [
+      {
+        ply: 1,
+        expected: ['c7c5'],
+        wrongMap: {
+          e7e5: 'Com e5 você entra em jogos abertos clássicos (Italiana/Espanhola). A Siciliana responde de forma assimétrica na ala da dama.',
+          e7e6: 'Essa é a Defesa Francesa. Agora estamos treinando a Siciliana.',
+          c7c6: 'Essa é a Defesa Caro-Kann. Na Siciliana avançamos o peão duas casas.'
+        },
+        fallbackWrong: 'Na Defesa Siciliana, a resposta característica contra 1.e4 é lutar pelo centro pela coluna c.'
+      },
+      {
+        ply: 3,
+        expected: ['d7d6', 'b8c6', 'e7e6'],
+        wrongMap: {},
+        fallbackWrong: 'Na Siciliana, aqui normalmente jogamos d6, Cc6 ou e6 para controlar o centro e preparar o desenvolvimento.'
+      }
+    ],
+    botLines: [
+      { id: 'aberta', label: 'Siciliana Aberta', botReplies: { 0: 'e2e4', 2: 'g1f3', 4: 'd2d4' },
+        validContinuations: {
+          c5d4: 'Perfeito! Trocar o peão lateral pelo peão central branco é a essência da Siciliana.'
+        }
+      }
+    ]
+  }
+};
+
+// Hidden SRS queue index per opening (cycles automatically without showing Anki UI)
+const hiddenSrsCursor = { italiana: 0, gambito_dama: 0, siciliana: 0 };
+// Hidden strictness level (1 = gentle, rises silently as user gets lines right)
+let hiddenMasteryCount = 0;
+
+let currentOpeningKey = 'italiana';
+let activeBotLine = OPENINGS.italiana.botLines[0];
+let state = createGame();
+let stateStack = [cloneState(state)];
+let selected = null;
+let legalForSelected = [];
+let botThinking = false;
+let inFreePlay = false;
+
+// Clock & per-move timing
+let gameStartMs = Date.now();
+let turnStartMs = Date.now();
+let clockTimerId = null;
+
+// Drag & drop state
+let dragState = null;
+
+function formatClock(ms) {
+  const totalSec = Math.max(0, Math.floor(ms / 1000));
+  const m = String(Math.floor(totalSec / 60)).padStart(2, '0');
+  const s = String(totalSec % 60).padStart(2, '0');
+  return `${m}:${s}`;
+}
+
+function formatMoveTime(sec) {
+  if (sec == null) return '';
+  return sec < 10 ? `${sec.toFixed(1)}s` : `${Math.round(sec)}s`;
+}
+
+function startClockLoop() {
+  if (clockTimerId) clearInterval(clockTimerId);
+  gameStartMs = Date.now();
+  turnStartMs = Date.now();
+  clockTimerId = setInterval(() => {
+    const now = Date.now();
+    document.getElementById('clockTotal').textContent = formatClock(now - gameStartMs);
+    if (!botThinking) {
+      document.getElementById('clockMove').textContent = ((now - turnStartMs) / 1000).toFixed(1) + 's';
+    }
+  }, 100);
+}
+
+/* ============================================================================
+   UI & GAME FLOW
+   ============================================================================ */
+function setCoach(text, type = 'quiet') {
+  const box = document.getElementById('coachBox');
+  const el = document.getElementById('coachText');
+  box.className = 'coach-box ' + type;
+  el.innerHTML = text || '';
+}
+
+function renderMoves() {
+  const box = document.getElementById('movesBox');
+  if (state.history.length === 0) {
+    box.innerHTML = '<div class="moves-empty">Arraste ou clique em uma peça para começar.</div>';
+    return;
+  }
+  let html = '<div class="moves-grid">';
+  for (let i = 0; i < state.history.length; i += 2) {
+    const w = state.history[i];
+    const b = state.history[i + 1];
+    const wLatest = i === state.history.length - 1 ? ' latest' : '';
+    const bLatest = i + 1 === state.history.length - 1 ? ' latest' : '';
+    html += `<div class="mv-num">${Math.floor(i / 2) + 1}.</div>`;
+    html += `<div class="mv-cell${wLatest}"><span class="mv-san">${w.san}</span><span class="mv-time">${formatMoveTime(w.timeSec)}</span></div>`;
+    html += b
+      ? `<div class="mv-cell${bLatest}"><span class="mv-san">${b.san}</span><span class="mv-time">${formatMoveTime(b.timeSec)}</span></div>`
+      : `<div></div>`;
+  }
+  html += '</div>';
+  box.innerHTML = html;
+  box.scrollTop = box.scrollHeight;
+}
+
+function renderBoard(wrongSq = null) {
+  const el = document.getElementById('board');
+  el.innerHTML = '';
+  const flipped = OPENINGS[currentOpeningKey].side === 'b';
+  const last = state.history[state.history.length - 1];
+
+  for (let vi = 0; vi < 64; vi++) {
+    const r = flipped ? 7 - Math.floor(vi / 8) : Math.floor(vi / 8);
+    const c = flipped ? 7 - (vi % 8) : (vi % 8);
+    const isLight = (r + c) % 2 === 0;
+    const sq = document.createElement('div');
+    sq.className = 'sq ' + (isLight ? 'light' : 'dark');
+    sq.dataset.r = r;
+    sq.dataset.c = c;
+
+    if (last && ((last.fr === r && last.fc === c) || (last.tr === r && last.tc === c))) {
+      sq.classList.add('last');
+    }
+    if (selected && selected[0] === r && selected[1] === c) {
+      sq.classList.add('selected');
+    }
+    if (wrongSq && wrongSq[0] === r && wrongSq[1] === c) {
+      sq.classList.add('wrong-flash');
+    }
+
+    const isLegalTarget = legalForSelected.some(m => m.tr === r && m.tc === c);
+    if (isLegalTarget) {
+      sq.classList.add('legal');
+      if (state.board[r][c]) sq.classList.add('has-piece');
+    }
+
+    const visualCol = vi % 8;
+    const visualRow = Math.floor(vi / 8);
+    if (visualCol === 7) {
+      const rk = document.createElement('span');
+      rk.className = 'coord rank';
+      rk.textContent = 8 - r;
+      sq.appendChild(rk);
+    }
+    if (visualRow === 7) {
+      const fl = document.createElement('span');
+      fl.className = 'coord file';
+      fl.textContent = FILES[c];
+      sq.appendChild(fl);
+    }
+
+    const p = state.board[r][c];
+    if (p) {
+      sq.insertAdjacentHTML('beforeend', pieceSVG(p));
+      if (dragState && dragState.fr === r && dragState.fc === c) {
+        sq.querySelector('.piece').classList.add('dragging-origin');
+      }
+    }
+
+    sq.addEventListener('pointerdown', (e) => onSquarePointerDown(e, r, c));
+    el.appendChild(sq);
+  }
+  renderEnemyArrows();
+}
+
+function getTopEnemyMoves() {
+  const userSide = OPENINGS[currentOpeningKey].side;
+  const enemySide = userSide === 'w' ? 'b' : 'w';
+  const sim = cloneState(state);
+  sim.turn = enemySide;
+  const legal = generateLegalMoves(sim);
+  if (legal.length === 0) return [];
+
+  // During opening, show the enemy's most common / ideal theoretical responses
+  const op = OPENINGS[currentOpeningKey];
+  const nextEnemyPly = state.turn === enemySide ? state.history.length : state.history.length + 1;
+  const bookMoves = [];
+  const seenUci = new Set();
+  for (const line of op.botLines) {
+    const uci = line.botReplies[nextEnemyPly];
+    if (uci && !seenUci.has(uci)) {
+      const found = legal.find(m => toUCI(m) === uci);
+      if (found) {
+        seenUci.add(uci);
+        bookMoves.push(found);
+      }
+    }
+  }
+  if (bookMoves.length > 0 && state.history.length > 0) {
+    return bookMoves.slice(0, 2);
+  }
+
+  // In middlegame / free play, score enemy candidate moves and show top 1-2 ideal threats
+  if (state.history.length < 2) return [];
+  const scored = legal.map(m => {
+    let score = 0;
+    const target = sim.board[m.tr][m.tc];
+    if (target) score += PIECE_VAL[target.toLowerCase()] * 3.5;
+    if ((m.tr === 3 || m.tr === 4) && (m.tc === 3 || m.tc === 4)) score += 1.4;
+    if (m.castle) score += 2.4;
+    if (m.piece.toLowerCase() === 'n' || m.piece.toLowerCase() === 'b') score += 0.8;
+    const after = applyMove(sim, m);
+    if (isSquareAttacked(after.board, m.tr, m.tc, userSide)) {
+      score -= PIECE_VAL[m.piece.toLowerCase()] * 2.5;
+    }
+    return { m, score };
+  }).sort((a, b) => b.score - a.score);
+
+  return scored.slice(0, 2).filter(x => x.score > 0.6).map(x => x.m);
+}
+
+function renderEnemyArrows() {
+  const svg = document.getElementById('enemyArrows');
+  if (!svg) return;
+  svg.innerHTML = '';
+
+  const moves = getTopEnemyMoves();
+  if (moves.length === 0) return;
+
+  const flipped = OPENINGS[currentOpeningKey].side === 'b';
+  let defs = '<defs>';
+  let lines = '';
+
+  moves.forEach((m, idx) => {
+    const fc = flipped ? 7 - m.fc : m.fc;
+    const fr = flipped ? 7 - m.fr : m.fr;
+    const tc = flipped ? 7 - m.tc : m.tc;
+    const tr = flipped ? 7 - m.tr : m.tr;
+
+    const x1 = fc * 100 + 50;
+    const y1 = fr * 100 + 50;
+    const x2 = tc * 100 + 50;
+    const y2 = tr * 100 + 50;
+
+    // Shorten tip slightly so arrowhead lands cleanly in square center
+    const dx = x2 - x1;
+    const dy = y2 - y1;
+    const len = Math.hypot(dx, dy) || 1;
+    const ex = x2 - (dx / len) * 18;
+    const ey = y2 - (dy / len) * 18;
+
+    const opacity = idx === 0 ? 0.62 : 0.34;
+    const color = '#d85030';
+    const markerId = `enemyHead${idx}`;
+
+    defs += `
+      <marker id="${markerId}" markerWidth="4.2" markerHeight="4.2" refX="2.5" refY="2.1" orient="auto">
+        <polygon points="0 0, 4.2 2.1, 0 4.2" fill="${color}" fill-opacity="${opacity}" />
+      </marker>`;
+    lines += `
+      <line x1="${x1}" y1="${y1}" x2="${ex}" y2="${ey}"
+            stroke="${color}" stroke-width="14" stroke-linecap="round"
+            stroke-opacity="${opacity}" marker-end="url(#${markerId})" />`;
+  });
+
+  defs += '</defs>';
+  svg.innerHTML = defs + lines;
+}
+
+function getSquareAtPoint(clientX, clientY) {
+  const boardEl = document.getElementById('board');
+  const rect = boardEl.getBoundingClientRect();
+  if (clientX < rect.left || clientX > rect.right || clientY < rect.top || clientY > rect.bottom) {
+    return null;
+  }
+  const vCol = Math.min(7, Math.max(0, Math.floor(((clientX - rect.left) / rect.width) * 8)));
+  const vRow = Math.min(7, Math.max(0, Math.floor(((clientY - rect.top) / rect.height) * 8)));
+  const flipped = OPENINGS[currentOpeningKey].side === 'b';
+  return [flipped ? 7 - vRow : vRow, flipped ? 7 - vCol : vCol];
+}
+
+function onSquarePointerDown(e, r, c) {
+  if (e.button !== 0 || botThinking) return;
+  const userSide = OPENINGS[currentOpeningKey].side;
+  if (state.turn !== userSide) return;
+
+  // If clicking a legal target of an already-selected piece, move immediately
+  if (selected) {
+    const move = legalForSelected.find(m => m.tr === r && m.tc === c);
+    if (move) {
+      handleUserMove(move);
+      return;
+    }
+  }
+
+  const p = state.board[r][c];
+  if (!p || pieceColor(p) !== userSide) {
+    selected = null;
+    legalForSelected = [];
+    renderBoard();
+    return;
+  }
+
+  e.preventDefault();
+  const wasSame = selected && selected[0] === r && selected[1] === c;
+  selected = [r, c];
+  legalForSelected = generateLegalMoves(state).filter(m => m.fr === r && m.fc === c);
+
+  // Create floating ghost piece for smooth drag-and-drop
+  const sqSize = document.getElementById('board').getBoundingClientRect().width / 8;
+  const ghost = document.createElement('div');
+  ghost.className = 'drag-ghost';
+  ghost.style.width = `${sqSize * 0.92}px`;
+  ghost.style.height = `${sqSize * 0.92}px`;
+  ghost.style.left = `${e.clientX}px`;
+  ghost.style.top = `${e.clientY}px`;
+  ghost.innerHTML = pieceSVG(p);
+  document.body.appendChild(ghost);
+
+  dragState = { fr: r, fc: c, startX: e.clientX, startY: e.clientY, moved: false, wasSame, ghost };
+  renderBoard();
+}
+
+window.addEventListener('pointermove', (e) => {
+  if (!dragState) return;
+  if (Math.hypot(e.clientX - dragState.startX, e.clientY - dragState.startY) > 5) {
+    dragState.moved = true;
+  }
+  dragState.ghost.style.left = `${e.clientX}px`;
+  dragState.ghost.style.top = `${e.clientY}px`;
+});
+
+window.addEventListener('pointerup', (e) => {
+  if (!dragState) return;
+  const ds = dragState;
+  dragState = null;
+  ds.ghost.remove();
+
+  const target = getSquareAtPoint(e.clientX, e.clientY);
+  if (target) {
+    const [tr, tc] = target;
+    if (tr !== ds.fr || tc !== ds.fc) {
+      const move = legalForSelected.find(m => m.tr === tr && m.tc === tc);
+      if (move) {
+        handleUserMove(move);
+        return;
+      }
+      // Invalid drop -> clear selection
+      selected = null;
+      legalForSelected = [];
+      renderBoard();
+      return;
+    }
+  }
+
+  // Click without dragging: toggle off if clicking same selected piece
+  if (!ds.moved && ds.wasSame) {
+    selected = null;
+    legalForSelected = [];
+  }
+  renderBoard();
+});
+
+function handleUserMove(move) {
+  const opening = OPENINGS[currentOpeningKey];
+  const ply = state.history.length;
+  const uci = toUCI(move);
+  const setupRule = opening.setup.find(s => s.ply === ply);
+  const elapsedSec = Math.max(0.1, (Date.now() - turnStartMs) / 1000);
+
+  // 1. Check if move deviates from the opening being learned
+  if (setupRule && !setupRule.expected.includes(uci)) {
+    const prevState = cloneState(state);
+    state = applyMove(state, move, elapsedSec);
+    selected = null;
+    legalForSelected = [];
+    renderBoard([move.tr, move.tc]);
+    const msg = setupRule.wrongMap[uci] || setupRule.fallbackWrong;
+    setCoach(msg, 'redirect');
+
+    botThinking = true;
+    setTimeout(() => {
+      state = prevState;
+      botThinking = false;
+      renderBoard();
+      renderMoves();
+    }, 520);
+    return;
+  }
+
+  // 2. Accept move
+  state = applyMove(state, move, elapsedSec);
+  stateStack.push(cloneState(state));
+  selected = null;
+  legalForSelected = [];
+  renderBoard();
+  renderMoves();
+
+  // 3. Check if user naturally entered a known continuation or free play
+  const contMsg = activeBotLine.validContinuations && activeBotLine.validContinuations[uci];
+  if (contMsg && !inFreePlay) {
+    inFreePlay = true;
+    hiddenMasteryCount++;
+    setCoach(contMsg, 'info');
+  } else if (inFreePlay) {
+    const hung = detectSimpleBlunder(state, opening.side);
+    if (hung) {
+      setCoach(`Cuidado: sua peça em <strong>${hung}</strong> ficou sem defesa. Pode seguir jogando para sentir a consequência na prática — ou clique em Voltar se quiser testar outra ideia.`, 'warn');
+    } else {
+      setCoach('', 'quiet');
+    }
+  } else {
+    setCoach('', 'quiet');
+  }
+
+  // 4. Bot responds
+  triggerBotReply();
+}
+
+function detectSimpleBlunder(st, userSide) {
+  const enemy = userSide === 'w' ? 'b' : 'w';
+  const last = st.history[st.history.length - 1];
+  if (!last) return null;
+  const movedPiece = st.board[last.tr][last.tc];
+  if (!movedPiece) return null;
+  const val = PIECE_VAL[movedPiece.toLowerCase()];
+  if (val >= 3 && isSquareAttacked(st.board, last.tr, last.tc, enemy) && !isSquareAttacked(st.board, last.tr, last.tc, userSide)) {
+    return sqName(last.tr, last.tc);
+  }
+  return null;
+}
+
+function triggerBotReply() {
+  const legal = generateLegalMoves(state);
+  if (legal.length === 0) {
+    setCoach('Fim de partida!', 'info');
+    return;
+  }
+
+  botThinking = true;
+  const botDelay = 380;
+  setTimeout(() => {
+    const ply = state.history.length;
+    const bookUci = activeBotLine.botReplies[ply];
+    let chosen = bookUci ? legal.find(m => toUCI(m) === bookUci) : null;
+
+    if (!chosen) {
+      inFreePlay = true;
+      chosen = pickFreePlayBotMove(state, legal);
+    }
+
+    state = applyMove(state, chosen, botDelay / 1000);
+    stateStack.push(cloneState(state));
+    botThinking = false;
+    turnStartMs = Date.now();
+    renderBoard();
+    renderMoves();
+  }, botDelay);
+}
+
+// Lightweight natural-feeling bot for post-opening free play
+function pickFreePlayBotMove(st, legal) {
+  let best = legal[0];
+  let bestScore = -999;
+  for (const m of legal) {
+    let score = Math.random() * 0.6;
+    const target = st.board[m.tr][m.tc];
+    if (target) score += PIECE_VAL[target.toLowerCase()] * 3;
+    // Encourage center control & development
+    if ((m.tr === 3 || m.tr === 4) && (m.tc === 3 || m.tc === 4)) score += 1.2;
+    if (m.castle) score += 2.2;
+    if (m.piece.toLowerCase() === 'n' || m.piece.toLowerCase() === 'b') score += 0.7;
+    // Avoid moving into unprotected attack
+    const after = applyMove(st, m);
+    if (isSquareAttacked(after.board, m.tr, m.tc, after.turn)) {
+      score -= PIECE_VAL[m.piece.toLowerCase()] * 2.2;
+    }
+    if (score > bestScore) { bestScore = score; best = m; }
+  }
+  return best;
+}
+
+function startOpening(key, advanceLine = false) {
+  currentOpeningKey = key;
+  const op = OPENINGS[key];
+  if (advanceLine) {
+    hiddenSrsCursor[key] = (hiddenSrsCursor[key] + 1) % op.botLines.length;
+  }
+  activeBotLine = op.botLines[hiddenSrsCursor[key]];
+
+  state = createGame();
+  stateStack = [cloneState(state)];
+  selected = null;
+  legalForSelected = [];
+  botThinking = false;
+  inFreePlay = false;
+
+  document.getElementById('openingTitle').textContent = op.name;
+  document.getElementById('openingSub').textContent =
+    op.side === 'w' ? 'Você joga de Brancas' : 'Você joga de Negras';
+
+  setCoach('', 'quiet');
+  startClockLoop();
+  renderBoard();
+  renderMoves();
+
+  if (op.side === 'b') {
+    triggerBotReply();
+  }
+}
+
+function undoTurn() {
+  if (botThinking || stateStack.length <= 1) return;
+  const userSide = OPENINGS[currentOpeningKey].side;
+  do {
+    stateStack.pop();
+    state = cloneState(stateStack[stateStack.length - 1]);
+  } while (stateStack.length > 1 && state.turn !== userSide);
+
+  selected = null;
+  legalForSelected = [];
+  if (state.history.length < 6) inFreePlay = false;
+  turnStartMs = Date.now();
+  setCoach('', 'quiet');
+  renderBoard();
+  renderMoves();
+}
+
+function resetGame() {
+  startOpening(currentOpeningKey, false);
+}
+
+function nextSession() {
+  startOpening(currentOpeningKey, true);
+}
+
+document.getElementById('openingSelect').addEventListener('change', (e) => {
+  startOpening(e.target.value, false);
+});
+
+// Boot
+startOpening('italiana', false);
+</script>
+</body>
+</html>
